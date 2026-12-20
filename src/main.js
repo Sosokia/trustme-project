@@ -1,3 +1,5 @@
+// Only the public bundle supplies the optional statistics module.
+let readership = null
 const KEY='trust.press.2026.reader.1', SOUND=KEY+'.settings'
 const fresh=()=>({page:'lead',events:[],read:[],brief:false,sent:false,bookmark:[0,0,0,0],steps:{},opened:false,slots:[null,null,null,null],completed:[],index:0,caseNo:0,reveal:false,scroll:0})
 let state={...fresh(),page:'start'},preview=false,selected=-1,tray=false,busy=false,skip=null,activeMedia=null,lastHover=0,drag=null,validStore=true
@@ -36,7 +38,7 @@ function fx(name,gain=1){
  a.onended=()=>effects.delete(a);a.play().catch(()=>effects.delete(a))
 }
 function soundPanel(){
- openBox('Настройки',join(['master','music','fx'].map((k,i)=>`<label class="volume">${['Общая громкость','Музыка','Эффекты'][i]}<input aria-label="${k}" type="range" min="0" max="1" step=".01" data-pref="${k}" value="${prefs[k]}"></label>`))+btn('mute',prefs.mute?'Включить звук':'Выключить звук','cta')+['alerts','reduce'].map((k,i)=>'<label class="opt"><input type="checkbox" data-flag="'+k+'" '+(prefs[k]?'checked':'')+'>'+['Уведомления редактора','Сократить анимацию'][i]+'</label>').join('')+'<p class="meta">M · звук　 F · экран　 I · портфель　 B · доска　 X · перевод　 Esc · закрыть</p>'+btn('about','О проекте','textlink'),'settings')
+ openBox('Настройки',join(['master','music','fx'].map((k,i)=>`<label class="volume">${['Общая громкость','Музыка','Эффекты'][i]}<input aria-label="${k}" type="range" min="0" max="1" step=".01" data-pref="${k}" value="${prefs[k]}"></label>`))+btn('mute',prefs.mute?'Включить звук':'Выключить звук','cta')+['alerts','reduce'].map((k,i)=>'<label class="opt"><input type="checkbox" data-flag="'+k+'" '+(prefs[k]?'checked':'')+'>'+['Уведомления редактора','Сократить анимацию'][i]+'</label>').join('')+'<p class="meta">M · звук　 F · экран　 I · портфель　 B · доска　 X · перевод　 Esc · закрыть</p>'+(readership?btn('privacy','Статистика посещений','textlink','aria-haspopup="dialog"'):'')+btn('about','О проекте','textlink'),'settings')
 }
 dialog.addEventListener('input',e=>{let k=e.target.dataset.pref;if(k){prefs[k]=+e.target.value;write(SOUND,prefs);mix()}})
 function mute(value=!prefs.mute){prefs.mute=value;write(SOUND,prefs);mix();controls();if(dialog.open&&dialog.classList.contains('settings'))$('[data-a="mute"]',dialog).textContent=prefs.mute?'Включить звук':'Выключить звук'}
@@ -154,10 +156,20 @@ function render(){
  if(state.page==='assembly')assemble()
  if(state.page==='draft'&&state.draftY)$('.scene').scrollTop=state.draftY
 }
-function go(page,more={}){Object.assign(state,{page,reveal:false,scroll:0},more);render()}
+function go(page,more={}){
+ Object.assign(state,{page,reveal:false,scroll:0},more)
+ render()
+ if(page==='chapter')readership?.goal('chapter_'+(state.index+1)+'_open')
+ if(page==='proof')readership?.goal('conclusion_open')
+ if(page==='end')readership?.goal('investigation_finish')
+}
 function finish(){
  let i=state.index,first=!done(i)
- if(first)state.completed.push(i)
+ if(first){
+  state.completed.push(i)
+  readership?.goal('chapter_'+(i+1)+'_done')
+  if(ready())readership?.goal('all_chapters_done')
+ }
  if(first&&i===0)signal('react0',false);if(first&&i===3)signal('exit3',false);state.bookmark[i]=0;fx('back');go('board');if(first)signal(['','first','second','','all'][state.completed.length])
  if(first){$('[data-a="note:'+i+'"]').classList.add('written');if(ready())setTimeout(()=>fx('unlock'),450)}
 }
@@ -169,6 +181,7 @@ function transition(ms,fn){
 function launch(resume=false){
  let next=resume?saved():fresh();if(!next){damaged=true;return render()}
  preview=false;playing=true;fx('open')
+ if(!resume)readership?.goal('investigation_start')
  if(state.page==='start'&&$('.folderwrap')){
  state=next;mix();$('.start').classList.add('opening')
  transition(1600,render)
@@ -240,6 +253,7 @@ function action(a,n,v){
  case 'board':state.fromDraft=false;fx('back');return go('board')
  case 'archive':return library()
  case 'sound':return soundPanel()
+ case 'privacy':return readership?.details()
  case 'mute':return mute()
  case 'silence':mute(true);return closeBox(true)
  case 'full':return full()
@@ -307,3 +321,148 @@ let scrollTimer
 stage.onscroll=()=>{if(state.page==='chapter'){state.bookmark[state.index]=state.scroll=stage.scrollTop;clearTimeout(scrollTimer);scrollTimer=setTimeout(save,200)}}
 window.addEventListener('pagehide',save)
 setMotion();render()
+
+// The public build appends this module to main.js. No counter on disk or on preview hosts.
+;(() => {
+  'use strict'
+  if (location.origin !== 'https://trustme-project.com' || window.top !== window) return
+
+  const id = 115223977
+  const key = KEY + '.metrika.' + id + '.v1'
+  const tagURL = 'https://mc.yandex.ru/metrika/tag.js?id=' + id
+  const disabled = 'disableYaCounter' + id
+  const goals = new Set(['investigation_start', 'all_chapters_done', 'conclusion_open', 'investigation_finish'])
+  for (let i=1; i<=4; i++) {
+    goals.add('chapter_' + i + '_open')
+    goals.add('chapter_' + i + '_done')
+  }
+
+  function storedChoice() {
+    try { return localStorage.getItem(key) } catch { return null }
+  }
+  let choice = storedChoice()
+  let started = false
+  let failed = false
+  let prompt
+  let observer
+
+  function startTag() {
+    if (choice !== 'yes' || started || failed) return
+    try {
+      window[disabled] = false
+      const ym = window.ym = window.ym || function () {
+        if (choice === 'yes') (ym.a = ym.a || []).push(arguments)
+      }
+      ym.l = Date.now()
+      let origin = ''
+      try { origin = new URL(document.referrer).origin } catch {}
+      const script = document.createElement('script')
+      script.async = true
+      script.referrerPolicy = 'origin'
+      script.src = tagURL
+      script.onerror = () => { failed = true }
+      started = true
+      ym(id, 'init', {
+        url: location.origin + location.pathname, referrer: origin,
+        ssr: true, accurateTrackBounce: true, disableYtm: true,
+        webvisor: false, clickmap: false, ecommerce: false,
+        trackLinks: false, trackHash: false
+      })
+      document.head.append(script)
+    } catch { failed = true }
+  }
+
+  function goal(name) {
+    // No queue of activity from before consent, no reader answers or saved state.
+    if (!started || choice !== 'yes' || failed || preview || !goals.has(name)) return
+    try { window.ym(id, 'reachGoal', name) } catch { failed = true }
+  }
+
+  function hidePrompt() {
+    observer?.disconnect()
+    prompt?.remove()
+    document.documentElement.style.removeProperty('--privacy-height')
+    document.documentElement.classList.remove('privacy-pending')
+  }
+
+  function setChoice(value, persist = true) {
+    const revoke = started && value !== 'yes'
+    choice = value
+    hidePrompt()
+    if (persist) {
+      try { localStorage.setItem(key, value) } catch {}
+      if (dialog.open && dialog.classList.contains('reader-privacy')) closeBox(true)
+    }
+    if (choice === 'yes') return startTag()
+    window[disabled] = true
+    if (revoke) {
+      // Remove the running tag, including any listeners it registered.
+      if (Array.isArray(window.ym?.a)) window.ym.a.length = 0
+      save()
+      location.reload()
+    }
+  }
+
+  function buttons() {
+    return '<div class="privacy-actions">' +
+      '<button type="button" data-choice="no">Отказаться</button>' +
+      '<button type="button" data-choice="yes">Разрешить</button></div>'
+  }
+  function bindButtons(root) {
+    for (const b of $$('[data-choice]', root)) {
+      b.addEventListener('click', e => {
+        e.stopPropagation()
+        setChoice(b.dataset.choice)
+      })
+    }
+  }
+
+  function details() {
+    const enabled = choice === 'yes'
+    openBox('Статистика посещений', `
+      <h2>Как читают «Доверься мне»</h2>
+      <p>Ульяна Фомина использует Яндекс Метрику, чтобы узнать, сколько человек открывают главы и доходят до финала. Участие добровольное. Всё расследование доступно при любом выборе.</p>
+      <p>Если вы разрешите сбор статистики, Яндекс получит сведения о визите, источнике перехода, устройстве, браузере и IP-адресе. Для подсчёта посещений сервис может сохранять файлы cookie и идентификаторы в браузере.</p>
+      <p>Сайт сообщает о начале расследования, открытии глав, закреплении выводов, раскрытии заключения и переходе к финалу. Вебвизор отключён. Тексты ответов и сохранения игры в события не входят.</p>
+      <p>Выбор хранится в этом браузере отдельно от прогресса. Изменить его можно через значок звука в меню «Статистика посещений». При отключении страница обновится. Уже отправленные сведения останутся у Яндекса.</p>
+      <p><a href="https://yandex.ru/legal/confidential/" target="_blank" rel="noopener noreferrer">Политика конфиденциальности Яндекса</a></p>
+      <p class="privacy-status">${enabled ? 'Вы разрешили сбор статистики.' : 'Сбор статистики выключен.'}</p>
+      ${buttons()}`, 'reader-privacy', () => bindButtons(dialog))
+  }
+
+  // Styles are bundled with the tag so a single file can replace the existing release.
+  const style = document.createElement('style')
+  style.textContent = "/* A short, optional invitation below the closed folder. */\n#reader-choice {\n  display:none; position:fixed; z-index:28; inset:auto 0 0;\n  padding:12px max(16px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));\n  border-top:1px solid #aa926963; background:#1b201ffe; color:#e7dfd1;\n  font:15px/1.48 G,Arial,sans-serif; overflow:auto; max-height:43vh;\n}\n.page-start ~ #reader-choice {display:block}\n.privacy-inner,.privacy-actions {display:flex; align-items:center; justify-content:center; gap:12px}\n.privacy-inner {margin:auto; max-width:1100px; gap:30px}\n.privacy-more {color:#edd3a8; font:inherit; border-bottom:1px solid #c5a475; margin-left:3px}\n.privacy-actions {flex:none; font:15px/1.4 G,Arial,sans-serif}\n.privacy-actions button {color:#f2e8d7; background:#2b302e; border:1px solid #b9a98c; min-height:44px; padding:.6em 1.15em; border-radius:3px}\n.privacy-actions button:hover,.privacy-actions button:focus-visible {background:#494339; color:#fff}\n.privacy-pending .page-start .start {bottom:var(--privacy-height,72px); top:calc(var(--nav) * .5)}\n.privacy-pending .start:not(.opening) .folderwrap {width:min(65vw,calc((100vh - var(--privacy-height,72px) - var(--nav) - 85px)*1.25))}\n.privacy-pending .prompt {bottom:3.4%; gap:.6em}\n.reader-privacy .inside {font:clamp(16px,1.08vw,19px)/1.52 G,Arial,sans-serif}\n.reader-privacy .inside p {margin:.8em 0}\n.reader-privacy .privacy-actions {justify-content:start; margin:.8em 0}\n.reader-privacy .inside .privacy-status {color:#edce9b}\n@media (max-width:740px) {\n  #reader-choice {font-size:14px}\n  .privacy-inner {flex-direction:column; gap:10px; max-width:32em}\n  .privacy-actions {gap:9px; width:100%}\n  .privacy-actions button {padding:.58em .4em; flex:1}\n  .privacy-pending .start:not(.opening) .folderwrap {width:min(95vw,calc((100vh - var(--privacy-height,130px) - var(--nav) - 110px)*1.18))}\n  .privacy-pending .prompt {bottom:6%}\n}\n@media (max-height:490px) {\n  #reader-choice {font-size:13px; padding-top:7px; padding-bottom:7px}\n  .privacy-inner {flex-direction:row; max-width:none; gap:12px}\n  .privacy-actions {font-size:14px; width:auto}\n  .privacy-actions button {flex:none; padding:.42em .6em}\n  .privacy-pending .prompt {flex-direction:row; bottom:2%}\n  .privacy-pending .prompt button {font-size:14px; padding:.42em}\n  .privacy-pending .start:not(.opening) .folderwrap {width:min(64vw,max(125px,calc((100vh - var(--privacy-height,75px) - var(--nav) - 49px)*1.2)))}\n}\n"
+  document.head.append(style)
+  readership = {goal, details}
+  if (choice === 'yes') startTag()
+  else if (choice !== 'no') {
+    prompt = document.createElement('aside')
+    prompt.id = 'reader-choice'
+    prompt.setAttribute('aria-label', 'Статистика посещений')
+    prompt.innerHTML = `<div class="privacy-inner">
+      <div>Разрешить Яндекс Метрике использовать cookie, чтобы узнать, как читают главы?
+        <button type="button" class="privacy-more" aria-haspopup="dialog">Подробнее</button></div>
+      ${buttons()}</div>`
+    bindButtons(prompt)
+    $('.privacy-more',prompt).addEventListener('click',details)
+    document.body.append(prompt)
+    document.documentElement.classList.add('privacy-pending')
+    function measure() {
+      if (prompt.isConnected && prompt.offsetHeight) {
+        document.documentElement.style.setProperty('--privacy-height', prompt.offsetHeight + 'px')
+      }
+    }
+    measure()
+    if ('ResizeObserver' in window) {
+      observer = new ResizeObserver(measure)
+      observer.observe(prompt)
+    }
+  }
+  window.addEventListener('storage', e => {
+    if (e.key !== key && e.key !== null) return
+    if (e.storageArea !== localStorage) return
+    const next = storedChoice()
+    if (next !== choice) setChoice(next, false)
+  })
+})()
